@@ -11,8 +11,10 @@ dead-letter queue you can replay. TypeScript, Fastify and Postgres 16.
 Postgres is the only dependency: the `deliveries` table is the queue.
 
 **Live:** https://dispatchly-5yii.onrender.com, a public page with the
-results and a live status check (Render free plan with Neon Postgres). The
-API behind it needs a key. If the service has been idle, the first request
+results and a live status check (Render free plan with Neon Postgres).
+**[Live demo](https://dispatchly-5yii.onrender.com/demo):** send a real event
+and watch it get delivered, retried, dead-lettered and replayed. The API
+behind it needs a key. If the service has been idle, the first request
 takes about a minute while the free instance wakes up.
 
 ## What makes it different
@@ -28,6 +30,13 @@ guard that also catches DNS rebinding, [Standard Webhooks](https://www.standardw
 HMAC signatures, replay protection on the receiver, secret rotation with
 zero failed deliveries during the switch, and signing secrets encrypted at
 rest.
+
+**Real traffic in and out.** GitHub and Stripe can send their webhooks into
+Dispatchly, which checks each provider's own signature before accepting
+anything, and any endpoint can be a Discord channel that gets readable
+messages instead of JSON. So a push to a repo can land in Discord through
+the same queue, retries and dead-letter queue as everything else. Setup:
+[docs/integrations.md](docs/integrations.md).
 
 ## Chaos results
 
@@ -232,7 +241,7 @@ manage keys.
 | `GET /` | | The public front page (HTML), no key needed, no database query |
 | `GET /health` | | 200 if Postgres answers, no key needed |
 | `GET /metrics` | | Prometheus metrics (see below) |
-| `POST /endpoints` | `{"url", "event_types": []}` (empty means all types) | 201 with the signing secret, shown once; 400 if the SSRF guard blocks the URL |
+| `POST /endpoints` | `{"url", "event_types": []}` (empty means all types); optional `"format": "discord"`, `"max_attempts"` (1 to 50), `"backoff_base_ms"` | 201 with the signing secret, shown once; 400 if the SSRF guard blocks the URL |
 | `GET /endpoints` | | Endpoints, never secrets |
 | `POST /events` | `{"type", "payload": {}}`, optional `Idempotency-Key` header | 201 new, 200 same key and body, 422 same key with another body |
 | `GET /deliveries` | `?status=pending\|delivered\|dead&endpoint_id=&limit=50&cursor=` | Newest first, keyset-paginated; `status=dead` is the dead-letter queue |
@@ -240,6 +249,10 @@ manage keys.
 | `POST /endpoints/:id/replay` | `{"since": "2026-10-17T00:00:00Z"}` (optional) | 202 with the number of dead deliveries requeued |
 | `POST /endpoints/:id/secrets/rotate` | `{"overlap_hours": 24}` (0 to 72) | 201 with the new secret, shown once; 409 at 3 live secrets |
 | `GET /endpoints/:id/secrets` | | Live secrets' ids and expiry times, never the secrets |
+| `POST /sources` | `{"kind": "github", "name"}` or `{"kind": "stripe", "name", "secret": "whsec_..."}` | 201 with `inbound_path`; for GitHub also a generated secret, shown once |
+| `GET /sources` | | Sources and their inbound paths, never secrets |
+| `POST /inbound/:id` | The provider's own webhook, no key needed | 202 new event, 200 duplicate, 401 bad signature |
+| `GET /demo` | | The public live demo page (runs when `DEMO_PUBLIC_URL` is set) |
 
 Each webhook is a POST with a JSON body `{"type", "timestamp", "data"}` and
 the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`.
@@ -288,7 +301,15 @@ Honest about what it doesn't do yet:
   the server's environment can decrypt. A KMS would fix that and is out of
   scope on free tiers. Rotating the key itself needs a re-encrypt command
   that isn't built yet; the key version column is there for it.
-- **API keys are single-tenant** and there is no rate limiting.
+- **API keys are single-tenant** and there is no rate limiting, except on
+  the public demo routes.
+- **GitHub signatures carry no timestamp.** A captured GitHub request is
+  refused as a duplicate because its delivery id is part of the idempotency
+  key, but only while that event is kept (7 days by default). Stripe's
+  signature has its own 5 minute window, so it doesn't have this gap.
+- **The demo receivers count calls in memory.** That's what makes "flaky" and
+  "down" fail a set number of times. With several API instances, each would
+  keep its own count.
 - **Chaos testing is statistical.** One machine, loopback network, random
   faults. It finds common races, not one-in-a-million interleavings; those
   have targeted tests, like the SIGSTOP fencing test in `test/worker.test.ts`.

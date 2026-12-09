@@ -6,6 +6,7 @@ import { endpointRoutes } from "./routes/endpoints.js";
 import { eventRoutes } from "./routes/events.js";
 import { sourceRoutes } from "./routes/sources.js";
 import { landingRoutes } from "./landing.js";
+import { DEMO_PUBLIC_ROUTES, demoConfigFromEnv, demoRoutes, type DemoConfig } from "./demo.js";
 import type { Metrics } from "./metrics.js";
 import { secretCipherFromEnv, type SecretCipher } from "./security/encryption.js";
 import { egressPolicyFromEnv, type EgressPolicy, type Resolver } from "./security/ssrf.js";
@@ -22,17 +23,25 @@ export interface AppOptions {
   cipher?: SecretCipher;
   // Serves GET /metrics (behind the API key) when set.
   metrics?: Metrics;
+  // The public /demo. Defaults to DEMO_PUBLIC_URL; null turns it off.
+  demo?: DemoConfig | null;
+  // Behind a proxy (Render), read the client address from X-Forwarded-For.
+  // Only the demo's rate limiter uses it.
+  trustProxy?: boolean;
 }
 
 // Builds the API without listening, so tests can drive it with app.inject().
 export async function buildApp(opts: AppOptions) {
   const { pool } = opts;
-  const app = Fastify({ logger: opts.logger ?? false });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: opts.trustProxy ?? false });
 
   // /inbound/:id is public because providers can't send an API key; it
   // authenticates each request by the provider's signature instead.
   if (!opts.authDisabled) {
-    requireApiKey(app, { pool, public: ["/", "/health", "/livez", "/inbound/:id"] });
+    requireApiKey(app, {
+      pool,
+      public: ["/", "/health", "/livez", "/inbound/:id", ...DEMO_PUBLIC_ROUTES],
+    });
   }
 
   // The front page for anyone who opens the live URL. No database access.
@@ -69,5 +78,11 @@ export async function buildApp(opts: AppOptions) {
   await app.register(eventRoutes, { pool, onDeliveriesCreated: opts.onDeliveriesCreated });
   await app.register(deliveryRoutes, { pool, onDeliveriesDue: opts.onDeliveriesCreated });
   await app.register(sourceRoutes, { pool, cipher, onDeliveriesCreated: opts.onDeliveriesCreated });
+  await app.register(demoRoutes, {
+    pool,
+    cipher,
+    config: opts.demo === undefined ? demoConfigFromEnv() : opts.demo,
+    onDeliveriesCreated: opts.onDeliveriesCreated,
+  });
   return app;
 }

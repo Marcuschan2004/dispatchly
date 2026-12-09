@@ -30,7 +30,10 @@ h1 span { color: var(--accent); }
   border-radius: 999px; padding: 6px 14px; display: inline-flex; align-items: center; gap: 8px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
-.lede { font-size: 20px; color: var(--muted); margin: 18px 0 32px; max-width: 680px; }
+.lede { font-size: 20px; color: var(--muted); margin: 18px 0 20px; max-width: 680px; }
+.cta { display: inline-block; background: var(--accent); color: #0d1117; font-weight: 600;
+  border-radius: 8px; padding: 10px 18px; margin: 0 0 32px; }
+.cta:hover { text-decoration: none; opacity: 0.9; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line);
   border-radius: 10px; overflow: hidden; margin-bottom: 8px; }
 .stat { padding: 18px 16px; background: var(--panel); border-right: 1px solid var(--line); }
@@ -105,6 +108,7 @@ const HTML = `<!doctype html>
   <p class="lede">A webhook delivery service that tests its claim of zero lost events under real crashes,
   and treats every outbound request as an attack surface. TypeScript, Fastify and Postgres 16,
   with Postgres as the only dependency.</p>
+  <a class="cta" href="/demo">Watch a live delivery, retry and replay →</a>
 
   <div class="stats" aria-label="Chaos test results">
     <div class="stat"><b>3,000</b><small>deliveries under fault injection</small></div>
@@ -135,6 +139,19 @@ failures ──<em>backoff with jitter</em>, Retry-After, dead-letter queue, rep
       no dual write to get wrong, and idle workers sleep instead of polling.</p></div>
   </div>
 
+  <h2>Real traffic, in and out</h2>
+  <div class="cards">
+    <div class="card"><h3>GitHub in</h3>
+      <p>Point a repo's webhook at <code>/inbound/:id</code>. Dispatchly checks GitHub's
+      <code>X-Hub-Signature-256</code> on the raw body and dedupes redeliveries by delivery id.</p></div>
+    <div class="card"><h3>Stripe in</h3>
+      <p>Stripe events are verified against <code>Stripe-Signature</code> with its 5 minute window,
+      then fanned out to every subscribed endpoint like any other event.</p></div>
+    <div class="card"><h3>Discord out</h3>
+      <p>An endpoint with <code>format: "discord"</code> gets readable channel messages: commits, PRs,
+      CI results, payments. Same retries, dead letters and replay as every endpoint.</p></div>
+  </div>
+
   <h2>What a receiver gets</h2>
 <pre><span class="c"># every attempt and replay of an event carries the same webhook-id</span>
 POST /hook HTTP/1.1
@@ -147,7 +164,9 @@ content-type: application/json
 
   <h2>Read more</h2>
   <div class="links">
+    <a href="/demo">Live demo</a>
     <a href="${REPO}">Source on GitHub</a>
+    <a href="${DOCS}/integrations.md">GitHub, Stripe and Discord setup</a>
     <a href="${DOCS}/reliability-design.md">Reliability design</a>
     <a href="${DOCS}/security-delivery.md">Threat model and security</a>
     <a href="${DOCS}/chaos-harness.md">Chaos harness</a>

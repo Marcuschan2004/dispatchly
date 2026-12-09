@@ -30,6 +30,7 @@ const app = await buildApp({
   cipher,
   metrics,
   onDeliveriesCreated: () => worker?.wake(),
+  trustProxy: process.env.TRUST_PROXY === "true",
 });
 if (authDisabled) app.log.warn("AUTH_DISABLED=true: the API accepts requests without a key");
 if (cipher.isDevKey) {
