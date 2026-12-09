@@ -9,6 +9,7 @@ import {
   type EgressPolicy,
   type Resolver,
 } from "../security/ssrf.js";
+import { isDiscordWebhookUrl } from "../integrations/discord.js";
 import {
   MAX_LIVE_SECRETS,
   MAX_OVERLAP_HOURS,
@@ -21,6 +22,12 @@ const CreateEndpoint = z.object({
   // real check is validateEndpointUrl() in the handler.
   url: z.string().max(2048),
   event_types: z.array(z.string().min(1)).default([]),
+  // 'discord': the URL is a Discord channel webhook and events arrive as
+  // Discord messages (src/integrations/discord.ts).
+  format: z.enum(["standard", "discord"]).default("standard"),
+  // Retry policy for this endpoint; omitted = the worker's defaults.
+  max_attempts: z.number().int().min(1).max(50).optional(),
+  backoff_base_ms: z.number().int().min(1000).max(3_600_000).optional(),
 });
 
 const RotateSecret = z
@@ -28,6 +35,9 @@ const RotateSecret = z
     overlap_hours: z.number().int().min(0).max(MAX_OVERLAP_HOURS).default(24),
   })
   .strict();
+
+const ENDPOINT_COLUMNS =
+  "id, url, event_types, format, max_attempts, backoff_base_ms, demo_slot, active, created_at";
 
 const EndpointId = z.object({ id: z.string().uuid() });
 
@@ -42,10 +52,16 @@ export async function endpointRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { event_types } = parsed.data;
+    const { event_types, format } = parsed.data;
     let url: string;
     try {
-      url = (await validateEndpointUrl(parsed.data.url, opts.egressPolicy, opts.resolve)).href;
+      const checked = await validateEndpointUrl(parsed.data.url, opts.egressPolicy, opts.resolve);
+      if (format === "discord" && !isDiscordWebhookUrl(checked)) {
+        return reply.code(400).send({
+          error: { url: "format discord needs a Discord webhook URL (https://discord.com/api/webhooks/...)" },
+        });
+      }
+      url = checked.href;
     } catch (err) {
       if (err instanceof SsrfError) return reply.code(400).send({ error: { url: err.message } });
       throw err;
@@ -60,15 +76,24 @@ export async function endpointRoutes(
     // either both rows exist or neither does.
     const { rows } = await pool.query(
       `WITH e AS (
-         INSERT INTO endpoints (id, url, event_types)
-         VALUES ($1, $2, $3)
-         RETURNING id, url, event_types, active, created_at
+         INSERT INTO endpoints (id, url, event_types, format, max_attempts, backoff_base_ms)
+         VALUES ($1, $2, $3, $6, $7, $8)
+         RETURNING ${ENDPOINT_COLUMNS}
        ), s AS (
          INSERT INTO endpoint_secrets (endpoint_id, secret_encrypted, secret_key_version)
          SELECT id, $4, $5 FROM e
        )
        SELECT * FROM e`,
-      [id, url, event_types, encrypted, keyVersion]
+      [
+        id,
+        url,
+        event_types,
+        encrypted,
+        keyVersion,
+        format,
+        parsed.data.max_attempts ?? null,
+        parsed.data.backoff_base_ms ?? null,
+      ]
     );
     return reply.code(201).send({ ...rows[0], secret });
   });
@@ -76,8 +101,7 @@ export async function endpointRoutes(
   // List endpoints. Never return secrets here.
   app.get("/endpoints", async () => {
     const { rows } = await pool.query(
-      `SELECT id, url, event_types, active, created_at
-       FROM endpoints ORDER BY created_at DESC`
+      `SELECT ${ENDPOINT_COLUMNS} FROM endpoints ORDER BY created_at DESC`
     );
     return rows;
   });

@@ -29,6 +29,14 @@ services:
       # this many days. Dead letters are kept. 0 turns pruning off.
       - key: RETENTION_DAYS
         value: "7"
+      # Turns on the public /demo. Its receivers are reached through this
+      # public URL, so it must be the service's own address.
+      - key: DEMO_PUBLIC_URL
+        value: https://dispatchly-5yii.onrender.com
+      # Render's proxy sets X-Forwarded-For; the demo rate limiter reads the
+      # client address from it.
+      - key: TRUST_PROXY
+        value: "true"
       # Secrets: Render asks for these when the Blueprint is created.
       # Neon's direct (not -pooler) connection string, with sslmode=require.
       - key: DATABASE_URL

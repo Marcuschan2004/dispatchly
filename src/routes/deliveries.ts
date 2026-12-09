@@ -28,7 +28,7 @@ const Id = z.object({ id: z.string().uuid() });
 // fenced on the old token). The event id, and so the webhook-id the receiver
 // dedupes on, is untouched. The worker signs every attempt when it sends,
 // so the replay carries a fresh timestamp and the endpoint's current secrets.
-const REQUEUE = `
+export const REQUEUE = `
   status          = 'pending',
   attempts        = 0,
   next_attempt_at = now(),

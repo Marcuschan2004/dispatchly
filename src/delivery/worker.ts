@@ -15,6 +15,7 @@ import { MAX_LIVE_SECRETS } from "../security/secrets.js";
 import { secretCipherFromEnv, type SecretCipher } from "../security/encryption.js";
 import { backoffDelayMs, parseRetryAfterMs } from "./backoff.js";
 import { signatureHeader } from "../security/signing.js";
+import { renderDiscordMessage } from "../integrations/discord.js";
 
 const ConfigSchema = z
   .object({
@@ -81,6 +82,11 @@ interface Job {
   event_created_at: Date;
   url: string;
   endpoint_id: string;
+  format: "standard" | "discord";
+  // The endpoint's retry policy, already merged with the worker defaults
+  // (max_attempts) or null for "use the default" (backoff_base_ms).
+  max_attempts: number;
+  backoff_base_ms: number | null;
   // Still encrypted; decrypted in send(), so a key problem fails one attempt
   // with a recorded error instead of the whole batch.
   secrets: { encrypted: string; key_version: number }[];
@@ -283,7 +289,7 @@ export class DeliveryWorker {
            SELECT d.id, row_number() OVER (ORDER BY d.next_attempt_at, d.id) AS rank
            FROM deliveries d
            WHERE d.endpoint_id = ep.id AND d.status = 'pending'
-             AND d.next_attempt_at <= now() AND d.attempts < $4
+             AND d.next_attempt_at <= now() AND d.attempts < COALESCE(ep.max_attempts, $4)
            ORDER BY d.next_attempt_at, d.id
            LIMIT $5
          ) top
@@ -291,7 +297,9 @@ export class DeliveryWorker {
        ), due AS (
          SELECT d.id FROM deliveries d
          WHERE d.id IN (SELECT id FROM offered)
-           AND d.status = 'pending' AND d.next_attempt_at <= now() AND d.attempts < $4
+           AND d.status = 'pending' AND d.next_attempt_at <= now()
+           AND d.attempts < (SELECT COALESCE(x.max_attempts, $4) FROM endpoints x
+                             WHERE x.id = d.endpoint_id)
          ORDER BY d.next_attempt_at, d.id
          LIMIT $1
          FOR UPDATE OF d SKIP LOCKED
@@ -316,6 +324,7 @@ export class DeliveryWorker {
        SELECT c.id, c.claim_token, c.attempts AS attempt,
               e.id AS event_id, e.type AS event_type, e.payload,
               e.created_at AS event_created_at, ep.url, ep.id AS endpoint_id,
+              ep.format, COALESCE(ep.max_attempts, $4) AS max_attempts, ep.backoff_base_ms,
               -- One json_agg keeps each ciphertext next to its key version.
               (SELECT COALESCE(json_agg(json_build_object(
                         'encrypted', encode(s.secret_encrypted, 'base64'),
@@ -344,7 +353,9 @@ export class DeliveryWorker {
          SET status = 'dead', claim_token = NULL, updated_at = now(),
              last_error = 'retries exhausted: attempt ' || attempts
                           || ' did not finish before its lease expired'
-         WHERE status = 'pending' AND next_attempt_at <= now() AND attempts >= $1
+         WHERE status = 'pending' AND next_attempt_at <= now()
+           AND attempts >= COALESCE(
+             (SELECT ep.max_attempts FROM endpoints ep WHERE ep.id = deliveries.endpoint_id), $1)
          RETURNING id
        )
        UPDATE delivery_attempts a SET outcome = 'lease_expired'
@@ -362,12 +373,13 @@ export class DeliveryWorker {
     let delayMs: number | null = null;
     if (result.ok) {
       status = outcome = "delivered";
-    } else if (job.attempt >= this.config.maxAttempts) {
+    } else if (job.attempt >= job.max_attempts) {
       status = outcome = "dead";
     } else {
       status = "pending";
       outcome = "retry";
-      const { backoffBaseMs, backoffCapMs } = this.config;
+      const { backoffCapMs } = this.config;
+      const backoffBaseMs = job.backoff_base_ms ?? this.config.backoffBaseMs;
       const jittered = backoffDelayMs(job.attempt, backoffBaseMs, backoffCapMs);
       delayMs = Math.min(backoffCapMs, Math.max(jittered, result.retryAfterMs ?? 0));
     }
@@ -442,11 +454,18 @@ export class DeliveryWorker {
         )
       );
 
-      const body = JSON.stringify({
-        type: job.event_type,
-        timestamp: job.event_created_at.toISOString(),
-        data: job.payload,
-      });
+      // Discord endpoints get a Discord message; everyone else the Standard
+      // Webhooks envelope. The signature headers go out either way (Discord
+      // ignores them), so nothing below depends on the format.
+      const body = JSON.stringify(
+        job.format === "discord"
+          ? renderDiscordMessage(job.event_type, job.payload, job.event_created_at)
+          : {
+              type: job.event_type,
+              timestamp: job.event_created_at.toISOString(),
+              data: job.payload,
+            }
+      );
       // Signed per attempt with a fresh timestamp and the current secrets, so
       // retries and replays pass the receiver's replay window and rotation.
       const timestamp = Math.floor(Date.now() / 1000);
