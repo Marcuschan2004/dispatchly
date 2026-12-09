@@ -4,6 +4,7 @@ import { requireApiKey } from "./auth/api-keys.js";
 import { deliveryRoutes } from "./routes/deliveries.js";
 import { endpointRoutes } from "./routes/endpoints.js";
 import { eventRoutes } from "./routes/events.js";
+import { sourceRoutes } from "./routes/sources.js";
 import { landingRoutes } from "./landing.js";
 import type { Metrics } from "./metrics.js";
 import { secretCipherFromEnv, type SecretCipher } from "./security/encryption.js";
@@ -28,7 +29,11 @@ export async function buildApp(opts: AppOptions) {
   const { pool } = opts;
   const app = Fastify({ logger: opts.logger ?? false });
 
-  if (!opts.authDisabled) requireApiKey(app, { pool, public: ["/", "/health", "/livez"] });
+  // /inbound/:id is public because providers can't send an API key; it
+  // authenticates each request by the provider's signature instead.
+  if (!opts.authDisabled) {
+    requireApiKey(app, { pool, public: ["/", "/health", "/livez", "/inbound/:id"] });
+  }
 
   // The front page for anyone who opens the live URL. No database access.
   landingRoutes(app);
@@ -54,13 +59,15 @@ export async function buildApp(opts: AppOptions) {
     });
   }
 
+  const cipher = opts.cipher ?? secretCipherFromEnv();
   await app.register(endpointRoutes, {
     pool,
-    cipher: opts.cipher ?? secretCipherFromEnv(),
+    cipher,
     egressPolicy: opts.egressPolicy ?? egressPolicyFromEnv(),
     resolve: opts.resolve,
   });
   await app.register(eventRoutes, { pool, onDeliveriesCreated: opts.onDeliveriesCreated });
   await app.register(deliveryRoutes, { pool, onDeliveriesDue: opts.onDeliveriesCreated });
+  await app.register(sourceRoutes, { pool, cipher, onDeliveriesCreated: opts.onDeliveriesCreated });
   return app;
 }

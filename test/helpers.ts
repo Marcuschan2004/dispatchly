@@ -42,7 +42,7 @@ export async function createTestDatabase(): Promise<pg.Pool> {
 }
 
 export async function resetTables(pool: pg.Pool): Promise<void> {
-  await pool.query("TRUNCATE endpoints, events CASCADE");
+  await pool.query("TRUNCATE endpoints, events, sources CASCADE");
 }
 
 export async function createDelivery(

@@ -127,9 +127,16 @@ export async function checkSecretsReadable(
   let rows: { endpoint_id: string; secret_encrypted: Buffer; secret_key_version: number }[];
   for (;;) {
     try {
+      // Inbound source secrets use the same key, so they are checked too.
       ({ rows } = await pool.query(
         `SELECT DISTINCT ON (secret_key_version) endpoint_id, secret_encrypted, secret_key_version
-         FROM endpoint_secrets ORDER BY secret_key_version, created_at`
+         FROM (
+           SELECT endpoint_id, secret_encrypted, secret_key_version, created_at
+           FROM endpoint_secrets
+           UNION ALL
+           SELECT id, secret_encrypted, secret_key_version, created_at FROM sources
+         ) s
+         ORDER BY secret_key_version, created_at`
       ));
       break;
     } catch (err) {
