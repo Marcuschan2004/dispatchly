@@ -14,7 +14,7 @@ Actions against a Postgres service container.
 | App host (API + worker) | [Render](https://render.com/docs/free) free web service | Spins down after 15 min with no inbound traffic, ~1 min cold start; 750 instance-hours per month per workspace |
 | Database | [Neon](https://neon.com/docs/introduction/plans) Free | 0.5 GB storage, 100 CU-hours/month, 5 GB egress; compute suspends after 5 min with no active queries; hitting a cap suspends the database until next month |
 | Queue | The `deliveries` table (`FOR UPDATE SKIP LOCKED` + leases) | Shares Neon's storage and compute budget, so the worker must not poll blindly |
-| Keep-warm pinger | A free cron pinger hitting `/livez` every 10 min | Keeps Render awake; `/livez` must not touch Postgres or Neon never sleeps |
+| Keep-warm pinger | A free pinger (UptimeRobot) hitting `/livez` every 5 min | Keeps Render awake; `/livez` must not touch Postgres or Neon never sleeps |
 | CI | GitHub Actions | Free for public repositories |
 | Local dev | `docker-compose.yml` | Neon is pinned to Postgres 16 to match |
 
@@ -105,10 +105,10 @@ the minimum 0.25 CU, so Neon would suspend it around day 17 (400 awake hours).
 
 | Limit | What breaks if ignored | Handling |
 | --- | --- | --- |
-| Neon 100 CU-h/month, suspends after 5 min with no queries | Blind polling exhausts the budget mid-month | Idle-aware worker: when nothing is due, sleep until `min(next_attempt_at)`; `POST /events` wakes it in-process; a safety sweep every 30 min. Estimated idle cost is ~30 CU-h/month |
+| Neon 100 CU-h/month, suspends after 5 min with no queries | Blind polling exhausts the budget mid-month | Idle-aware worker: when nothing is due, sleep until `min(next_attempt_at)`; `POST /events` wakes it in-process; a safety sweep every hour. Estimated idle cost is ~20 CU-h/month |
 | Neon drops connections when it suspends | node-postgres emits `error` on idle pool clients; with no listener the process crashes | `pool.on('error', ...)` logs it; the pool reconnects on the next query |
 | Neon 0.5 GB storage | Database goes over cap and suspends | Retention job deletes delivered rows and their events after 7 days; dead-lettered rows are kept until replayed or purged |
-| Render sleeps after 15 min idle | Scheduled retries wait for the next request | Pinger hits `/livez` every 10 min. `/livez` never queries Postgres; `/health` keeps its `SELECT 1` |
+| Render sleeps after 15 min idle | Scheduled retries wait for the next request | Pinger hits `/livez` every 5 min. `/livez` never queries Postgres; `/health` keeps its `SELECT 1` |
 | Render ~1 min cold start, restarts at any time | Demo requests time out; in-flight deliveries are interrupted | Nothing is lost: rows stay `pending`, leases expire, the worker sweeps due rows at boot |
 | Render's 750 h covers one always-on service | A second free web service suspends both near month end | One Render service; the demo receiver lives on webhook.site or a free Cloudflare Worker |
 | One instance in the cloud | Multi-worker `SKIP LOCKED` can't be shown live | Shown in CI and locally with several workers and a kill script |
@@ -125,8 +125,8 @@ The step-by-step checklist is [deploy.md](deploy.md).
    `npm ci && npm run build`, start `npm run migrate && npm start`. The server
    listens on `0.0.0.0:$PORT`.
 3. **Pool:** `pool.on('error')` is registered in `src/db.ts`.
-4. **Pinger:** a free cron pinger (for example cron-job.org) calling
-   `GET /livez` every 10 minutes.
+4. **Pinger:** a free UptimeRobot monitor calling `GET /livez` every
+   5 minutes.
 5. **CI:** a GitHub Actions workflow with a `postgres:16` service container
    running typecheck, tests, migrations and `scripts/check-events.sh`.
 6. **Schema changes:** `db/schema.sql` is the baseline. Later changes are
