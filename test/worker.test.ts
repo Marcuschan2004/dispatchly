@@ -4,7 +4,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
-import { DeliveryWorker, workerConfig, type WorkerConfig } from "../src/delivery/worker.js";
+import {
+  DeliveryWorker,
+  inProcessWorkerConfigFromEnv,
+  workerConfig,
+  workerConfigFromEnv,
+  type WorkerConfig,
+} from "../src/delivery/worker.js";
 import { signatureHeader } from "../src/security/signing.js";
 import {
   createDelivery,
@@ -553,6 +559,12 @@ describe("crash recovery", () => {
 });
 
 describe("idle behavior", () => {
+  test("checks hourly next to the API, every 10 minutes standalone, unless set", () => {
+    assert.equal(inProcessWorkerConfigFromEnv({}).maxIdleMs, 3_600_000);
+    assert.equal(workerConfigFromEnv({}).maxIdleMs, 600_000);
+    assert.equal(inProcessWorkerConfigFromEnv({ WORKER_MAX_IDLE_MS: "500" }).maxIdleMs, 500);
+  });
+
   test("sleeps until woken instead of polling, and wakes for new work", async () => {
     const worker = makeWorker("w1", { maxIdleMs: 60_000 });
     let queries = 0;

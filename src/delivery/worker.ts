@@ -63,6 +63,15 @@ export function workerConfigFromEnv(env = process.env): WorkerConfig {
   });
 }
 
+// For a worker in the same process as the API, where every path that creates
+// or replays deliveries calls wake(). The idle check is then only a safety
+// net, so it runs hourly: Neon stays awake for 5+ minutes after each query,
+// and checking every 10 minutes used most of its free 100 CU-hours a month.
+// A standalone worker keeps the shorter default, since nothing wakes it.
+export function inProcessWorkerConfigFromEnv(env = process.env): WorkerConfig {
+  return workerConfigFromEnv({ ...env, WORKER_MAX_IDLE_MS: env.WORKER_MAX_IDLE_MS ?? "3600000" });
+}
+
 type Logger = (
   level: "info" | "warn" | "error",
   msg: string,

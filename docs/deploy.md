@@ -97,18 +97,8 @@ your local database. The key is printed once; store it.
 ## 6. Keep it awake
 
 Render stops a free service after 15 minutes with no requests.
-`.github/workflows/keep-warm.yml` sends `GET /livez` every 10 minutes from
-GitHub Actions, which is free for a public repo and needs no extra account.
-If you fork this, change the URL in that file to your own service.
-
-Two catches. GitHub throttles scheduled workflows on repos with little
-activity, and on this repo the pings ran a median of 6.8 hours apart
-(November 2026), so on its own this job does not keep the service awake.
-And GitHub turns off scheduled workflows in a repo with no commits for 60
-days; turn it back on from the Actions tab.
-
-What actually keeps it warm is a free external pinger. The live instance
-uses an UptimeRobot HTTP monitor on `/livez` every 5 minutes, which also
+A free external pinger keeps it awake: the live instance uses an
+UptimeRobot HTTP monitor on `/livez` every 5 minutes, which also
 emails you if the service goes down. Use `/livez`, not `/` or `/health`, so
 Neon can still sleep. While the service is asleep, retries that come due
 wait until the next request wakes it; nothing is lost.
@@ -133,8 +123,11 @@ The webhook should show up on webhook.site within a second or two, with
   growing the table until you replay or delete its deliveries. Neon's
   dashboard shows storage use.
 - **Neon compute (100 CU-hours a month).** With no traffic the worker queries
-  once every 10 minutes, so Neon sleeps about half the time. Busy demo days
-  cost more.
+  once an hour, and each query keeps Neon awake for 5 to 7 minutes, so idling
+  costs about 20 CU-hours a month. It was every 10 minutes until December
+  2026, which used 73.56 CU-hours in the first three weeks of that month.
+  Set `WORKER_MAX_IDLE_MS` to change it. Pending retries wake the worker on
+  their own schedule, so a long receiver outage and busy demo days cost more.
 - **Render hours (750 a month).** Enough for one service running all month.
   Don't add a second free service.
 

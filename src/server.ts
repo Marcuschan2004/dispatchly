@@ -1,7 +1,7 @@
 import { pool } from "./db.js";
 import { buildApp } from "./app.js";
 import { authDisabledFromEnv } from "./auth/api-keys.js";
-import { DeliveryWorker, workerConfigFromEnv } from "./delivery/worker.js";
+import { DeliveryWorker, inProcessWorkerConfigFromEnv } from "./delivery/worker.js";
 import { createMetrics } from "./metrics.js";
 import { retentionConfigFromEnv, startRetention } from "./retention.js";
 import { checkSecretsReadable, secretCipherFromEnv } from "./security/encryption.js";
@@ -17,7 +17,7 @@ await checkSecretsReadable(pool, cipher);
 const metrics = createMetrics(pool);
 const worker =
   process.env.RUN_WORKER === "true"
-    ? new DeliveryWorker(pool, workerConfigFromEnv(), { cipher, metrics })
+    ? new DeliveryWorker(pool, inProcessWorkerConfigFromEnv(), { cipher, metrics })
     : null;
 // Parsed before listening, so a bad RETENTION_DAYS fails the boot.
 const retention = worker ? retentionConfigFromEnv() : null;
